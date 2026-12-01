@@ -4,7 +4,9 @@
 //            2) lee la lista "var serie" de ?watch=<número de temporada>&episode
 // Las URLs vienen en base64 dentro de la página.
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
+// true = muestra tarjetas de diagnóstico cuando algo falla; false = las oculta
+const DEBUG = false;
 const BASE = 'http://200.80.230.125:5056';
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
@@ -118,6 +120,7 @@ async function getHtml(url) {
 
 // Tarjeta de diagnóstico: solo informa dónde falló, no es un video
 function diag(step, detail, url) {
+  if (!DEBUG) return [];
   const text = 'v' + VERSION + ' · ' + step + ': ' + detail;
   return [{
     name: 'Net DIAG v' + VERSION,
