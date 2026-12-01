@@ -1,9 +1,11 @@
-// Plugin para el servidor http://190.112.188.164:64987
+// Plugin para el servidor http://200.80.230.125:5056
 // Películas: lee la lista "var movie" de ?watch=<id>&movie
-// Series:    lee la lista "var serie" de ?watch=<id>&episode (trae todos los capítulos de la temporada)
+// Series:    1) en ?item=<id>&serie busca el número que usa el sitio para la temporada pedida
+//            2) lee la lista "var serie" de ?watch=<número de temporada>&episode
 // Las URLs vienen en base64 dentro de la página.
 
-const BASE = 'http://190.112.188.164:64987';
+const VERSION = '2.0.0';
+const BASE = 'http://200.80.230.125:5056';
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
 // Decodificador base64 propio (en algunos entornos no existen atob ni Buffer)
@@ -90,9 +92,40 @@ function pageSeason(html) {
   return m ? Number(m[1]) : null;
 }
 
+// De la página de la serie saca { númeroDeTemporada: idDelSitio }
+function parseSeasons(html) {
+  const seasons = {};
+  const re = /<a\b[^>]*href=["'](?:\.\.\/|\/)?\?item=(\d+)&(?:amp;)?season["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const text = m[2].replace(/<[^>]*>/g, ' ');
+    const n = /Temporada\s*(\d+)/i.exec(text);
+    if (n) seasons[Number(n[1])] = m[1];
+  }
+  return seasons;
+}
+
 async function getHtml(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': UA } });
-  return res.ok ? res.text() : null;
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'User-Agent': UA } });
+  } catch (err) {
+    throw new Error('No hubo conexion: ' + (err && err.message ? err.message : err));
+  }
+  if (!res.ok) throw new Error('El sitio respondio HTTP ' + res.status);
+  return res.text();
+}
+
+// Tarjeta de diagnóstico: solo informa dónde falló, no es un video
+function diag(step, detail, url) {
+  const text = 'v' + VERSION + ' · ' + step + ': ' + detail;
+  return [{
+    name: 'Net DIAG v' + VERSION,
+    title: text,
+    url: url || BASE,
+    quality: 'DIAG',
+    headers: { 'User-Agent': UA },
+  }];
 }
 
 function buildStreams(entries) {
@@ -114,38 +147,44 @@ function buildStreams(entries) {
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
+  let step = 'Inicio';
+  let url = BASE;
   try {
     if (mediaType === 'movie') {
-      const html = await getHtml(BASE + '/?watch=' + tmdbId + '&movie');
-      return html ? buildStreams(parseMovieList(html)) : [];
+      step = 'Pagina de pelicula';
+      url = BASE + '/?watch=' + tmdbId + '&movie';
+      const streams = buildStreams(parseMovieList(await getHtml(url)));
+      return streams.length ? streams : diag(step, 'no encontre videos (ID ' + tmdbId + ')', url);
     }
 
     if (mediaType === 'tv') {
       const wantedSeason = Number(season) || 1;
-      const base = BASE + '/?watch=' + tmdbId + '&episode';
+      const wantedEpisode = Number(episode) || 1;
 
-      // Temporada 1 (la que muestra la página por defecto) y, para otras,
-      // se prueban parámetros de temporada y se comprueba "var season" de la página.
-      const variants = wantedSeason === 1
-        ? [base]
-        : [base + '&season=' + wantedSeason, base + '&s=' + wantedSeason, base + '&temporada=' + wantedSeason];
+      step = 'Pagina de serie';
+      url = BASE + '/?item=' + tmdbId + '&serie';
+      const seasons = parseSeasons(await getHtml(url));
+      const found = Object.keys(seasons);
+      if (!found.length) return diag(step, 'no encontre temporadas (ID ' + tmdbId + ')', url);
+      const seasonId = seasons[wantedSeason];
+      if (!seasonId) return diag(step, 'no esta la temporada ' + wantedSeason + '; hay: ' + found.join(', '), url);
 
-      for (const url of variants) {
-        const html = await getHtml(url);
-        if (!html) continue;
-        const got = pageSeason(html);
-        if (got !== null && got !== wantedSeason) continue; // la página no es la temporada pedida
-        const entries = parseEpisode(html, episode);
-        if (entries.length) return buildStreams(entries);
+      step = 'Pagina de episodios';
+      url = BASE + '/?watch=' + seasonId + '&episode';
+      const html = await getHtml(url);
+      const got = pageSeason(html);
+      if (got !== null && got !== wantedSeason) {
+        return diag(step, 'pedi la temporada ' + wantedSeason + ' y llego la ' + got, url);
       }
-      return [];
+      if (!parseVar(html, 'serie')) return diag(step, 'no pude leer la lista "var serie"', url);
+      const streams = buildStreams(parseEpisode(html, wantedEpisode));
+      return streams.length ? streams : diag(step, 'no hay video para el episodio ' + wantedEpisode, url);
     }
 
     return [];
   } catch (err) {
-    return [];
+    return diag(step, err && err.message ? err.message : String(err), url);
   }
 }
 
-module.exports = { getStreams, parseMovieList, parseEpisode, b64decode };
-         
+module.exports = { getStreams, parseMovieList, parseEpisode, parseSeasons, b64decode };
