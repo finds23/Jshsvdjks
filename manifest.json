@@ -1,12 +1,12 @@
 {
   "name": "tels",
-  "version": "2.0",
+  "version": "2.2",
   "scrapers": [
     {
       "id": "tels",
       "name": "tels",
       "description": "",
-      "version": "2.0",
+      "version": "2.2",
       "author": "-",
       "supportedTypes": [
         "movie",
